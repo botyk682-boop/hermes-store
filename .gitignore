@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+
+# Данные приложения (генерируются при запуске)
+data/
+backups/
+reports/
+*.sqlite
+*.sqlite3
+*.db
+
+# Системное
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Редакторы
+.vscode/
+.idea/
+*.swp
