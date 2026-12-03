@@ -6,6 +6,7 @@
 """
 import csv
 import os
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -19,18 +20,33 @@ def _ensure_dir(path) -> Path:
 
 
 def _save(path, header, rows, footer_lines=()):
+    """Атомарно записать CSV: не оставлять обрезанный/битый отчёт при ошибке."""
     path = Path(path)
-    with open(path, "w", newline="", encoding="utf-8-sig") as f:
-        writer = csv.writer(f, delimiter=";")
-        writer.writerow(["HERMES — магазин одежды"])
-        writer.writerow([f"Отчёт сформирован: {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}"])
-        writer.writerow([])
-        writer.writerow(header)
-        writer.writerows(rows)
-        if footer_lines:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=path.name + ".", suffix=".tmp", dir=str(path.parent)
+    )
+    try:
+        with os.fdopen(fd, "w", newline="", encoding="utf-8-sig") as f:
+            writer = csv.writer(f, delimiter=";", lineterminator="\n")
+            writer.writerow(["HERMES — магазин одежды"])
+            writer.writerow([f"Отчёт сформирован: {datetime.now().strftime('%d.%m.%Y %H:%M:%S')}"])
             writer.writerow([])
-            for line in footer_lines:
-                writer.writerow([line])
+            writer.writerow(header)
+            writer.writerows(rows)
+            if footer_lines:
+                writer.writerow([])
+                for line in footer_lines:
+                    writer.writerow([line])
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
     return str(path)
 
 
@@ -48,7 +64,7 @@ def sales_report(db, date_from: datetime, date_to: datetime, out_path=None) -> d
         "JOIN users u ON u.id = o.user_id "
         "JOIN statuses s ON s.id = o.status_id "
         "WHERE o.created_at BETWEEN ? AND ? "
-        "ORDER BY o.created_at",
+        "ORDER BY o.created_at, o.id",
         (date_from.strftime("%Y-%m-%d 00:00:00"), date_to.strftime("%Y-%m-%d 23:59:59")),
     )
     # в выручку не входят отменённые заказы
@@ -90,7 +106,7 @@ def stock_report(db, category_id=None, out_path=None) -> dict:
     rows = db.query(
         "SELECT p.name, c.name AS category_name, p.price, p.stock, p.price * p.stock AS stock_value "
         "FROM products p JOIN categories c ON c.id = p.category_id "
-        f"{where} ORDER BY c.name, p.name",
+        f"{where} ORDER BY c.name, p.name, p.id",
         params,
     )
     def stock_state(stock):
@@ -130,7 +146,7 @@ def log_report(db, out_path=None) -> dict:
     rows = db.query(
         "SELECT a.id, a.created_at, COALESCE(u.login, 'система') AS login, a.action, a.details "
         "FROM action_log a LEFT JOIN users u ON u.id = a.user_id "
-        "ORDER BY a.id DESC LIMIT 2000"
+        "ORDER BY a.created_at DESC, a.id DESC LIMIT 2000"
     )
     csv_rows = [
         [
@@ -152,7 +168,12 @@ def log_report(db, out_path=None) -> dict:
     return {"path": path, "rows": rows}
 
 
-def open_file(path: str):
-    """Открыть файл в системном приложении (Excel/Блокнот)."""
-    if path and os.path.exists(path):
+def open_file(path: str) -> bool:
+    """Открыть файл в системном приложении (Excel/Блокнот), не ломая отчёт."""
+    if not path or not os.path.exists(path):
+        return False
+    try:
         os.startfile(path)  # noqa: Windows-only, как и весь проект
+        return True
+    except OSError:
+        return False

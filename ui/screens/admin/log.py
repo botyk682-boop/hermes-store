@@ -68,9 +68,17 @@ class AdminLogScreen(PanelScreen):
     # ------------------------------------------------------------------ действия
     def _export(self):
         import os
-        result = reports.log_report(self.db)
-        self.db.log_action(self.user["id"], "ОТЧЁТ_ЖУРНАЛ",
-                           f"Записей: {len(result['rows'])}")
+        try:
+            result = reports.log_report(self.db)
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Не удалось выгрузить журнал", str(e), parent=self)
+            return
+        try:
+            self.db.log_action(self.user["id"], "ОТЧЁТ_ЖУРНАЛ",
+                               f"Записей: {len(result['rows'])}")
+        except Exception as e:  # noqa: BLE001
+            messagebox.showerror("Выгрузка сохранена, но действие не записано в журнал",
+                                 str(e), parent=self)
         self.app.toast.show(f"Журнал выгружен: {os.path.basename(result['path'])}",
                             "success")
 

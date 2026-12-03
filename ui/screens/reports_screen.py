@@ -73,10 +73,17 @@ class ReportsScreen(PanelScreen):
         if date_from > date_to:
             self.app.toast.show("Начальная дата больше конечной", "error")
             return
-        result = reports.sales_report(self.db, date_from, date_to)
-        self.db.log_action(self.user["id"], "ОТЧЁТ_ПРОДАЖИ",
-                           f"Период {date_from:%d.%m.%Y}–{date_to:%d.%m.%Y}: "
-                           f"{result['count']} заказов")
+        try:
+            result = reports.sales_report(self.db, date_from, date_to)
+        except Exception as e:  # noqa: BLE001
+            self._report_error("Не удалось сформировать отчёт по продажам", e)
+            return
+        try:
+            self.db.log_action(self.user["id"], "ОТЧЁТ_ПРОДАЖИ",
+                               f"Период {date_from:%d.%m.%Y}–{date_to:%d.%m.%Y}: "
+                               f"{result['count']} заказов")
+        except Exception as e:  # noqa: BLE001
+            self._report_error("Отчёт сохранён, но действие не записано в журнал", e)
         self.sales_info.config(
             text=f"Заказов: {result['count']} · Выручка: {theme.fmt_money(result['revenue'])} · "
                  f"Файл: {os.path.basename(result['path'])}")
@@ -109,9 +116,16 @@ class ReportsScreen(PanelScreen):
         if self.stock_cat.get() != "Все категории":
             row = self.db.one("SELECT id FROM categories WHERE name = ?", (self.stock_cat.get(),))
             category_id = row["id"] if row else None
-        result = reports.stock_report(self.db, category_id)
-        self.db.log_action(self.user["id"], "ОТЧЁТ_СКЛАД",
-                           f"Категория: {self.stock_cat.get()} · позиций: {len(result['rows'])}")
+        try:
+            result = reports.stock_report(self.db, category_id)
+        except Exception as e:  # noqa: BLE001
+            self._report_error("Не удалось сформировать отчёт по складу", e)
+            return
+        try:
+            self.db.log_action(self.user["id"], "ОТЧЁТ_СКЛАД",
+                               f"Категория: {self.stock_cat.get()} · позиций: {len(result['rows'])}")
+        except Exception as e:  # noqa: BLE001
+            self._report_error("Отчёт сохранён, но действие не записано в журнал", e)
         self.stock_info.config(
             text=f"Позиций: {len(result['rows'])} · Стоимость остатков: "
                  f"{theme.fmt_money(result['total_value'])} · "
@@ -169,8 +183,18 @@ class ReportsScreen(PanelScreen):
                             "приложение.", "success")
 
     # ------------------------------------------------------------------ утилиты
+    def _report_error(self, title: str, exc: Exception):
+        messagebox.showerror(title, f"{title}:\n{exc}", parent=self)
+
     @staticmethod
     def _offer_open(path):
         if messagebox.askyesno("Отчёт готов", f"Файл сохранён:\n{path}\n\nОткрыть его?",
                                parent=None):
-            reports.open_file(path)
+            if not reports.open_file(path):
+                messagebox.showerror(
+                    "Не удалось открыть файл",
+                    f"Файл сохранён:\n{path}\n\n"
+                    "Не удалось открыть его в системном приложении. "
+                    "Откройте файл вручную из папки reports.",
+                    parent=None,
+                )
